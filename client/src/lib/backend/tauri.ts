@@ -123,6 +123,10 @@ class DesktopConsole extends ConsoleLink implements Backend {
   };
 
   // 不直接用 setFullscreen：无边框窗口全屏时还要停用拖动边缘改大小（见 src-tauri/src/fullscreen.rs）
+  setShortcutCapture(label: string, enabled: boolean) {
+    return invoke<void>("set_shortcut_capture", { label, enabled });
+  }
+
   setWindowFullscreen(on: boolean) {
     return invoke<void>("set_fullscreen", { on });
   }

@@ -1803,6 +1803,31 @@ kbd {
   position: relative;
 }
 /* 工具栏：标签下面一条玻璃（不在远程画面上面，不需要模糊） */
+.display-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.display-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 7px 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-2);
+}
+.display-tabs button:hover,
+.display-tabs button[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.display-tabs button[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+}
 .toolbar {
   height: var(--toolbar-h);
   flex-shrink: 0;

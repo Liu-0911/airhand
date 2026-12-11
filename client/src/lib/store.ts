@@ -78,12 +78,21 @@ interface State {
    */
   localCursor: boolean;
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
+  systemShortcuts: boolean;
   scrollStyle: ScrollStyle;
 }
 
 const MAX_RECENT = 8;
 const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
+const SHORTCUTS_KEY = "airhand.systemShortcuts";
+function loadSystemShortcuts(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(SHORTCUTS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
 
 /** 上次选的画面增强（读不到就是关） */
@@ -150,6 +159,7 @@ let state: State = {
   immersive: false,
   enhance: loadEnhance(),
   localCursor: loadLocalCursor(),
+  systemShortcuts: loadSystemShortcuts(),
   scrollStyle: loadScrollStyle(),
 };
 
@@ -249,6 +259,10 @@ export const store = {
     for (const s of state.sessions.filter(isDesktop)) s.refreshCursor();
   },
   /** 滚屏方式：记下来，下一次移动指针时生效 */
+  setSystemShortcuts: (systemShortcuts: boolean) => {
+    saveLocal(SHORTCUTS_KEY, systemShortcuts ? "1" : "0");
+    set({ systemShortcuts });
+  },
   setScrollStyle: (scrollStyle: ScrollStyle) => {
     if (scrollStyle === state.scrollStyle) return;
     saveLocal(SCROLL_STYLE_KEY, scrollStyle);

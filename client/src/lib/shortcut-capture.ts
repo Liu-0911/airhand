@@ -17,13 +17,27 @@ export function useShortcutCapture(screen: HTMLElement, label: string, enabled: 
     const keyboard = (win.navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
     let requested = false;
     let disposed = false;
+    let generation = 0;
+    const held = new Set<string>();
     const set = (on: boolean) => {
       if (on === requested) return;
       requested = on;
+      const current = ++generation;
+      held.clear();
       pending = pending.then(async () => {
-        if (on && (!requested || disposed)) return;
+        if (on && (current !== generation || disposed)) return;
         if (api.setShortcutCapture) {
-          await api.setShortcutCapture(label, on);
+          await api.setShortcutCapture(label, on, ([code, down]) => {
+            if (disposed || current !== generation || !doc.hasFocus() || doc.activeElement !== screen) return;
+            const repeat = down && held.has(code);
+            if (down) held.add(code);
+            else held.delete(code);
+            const modifier = (name: string) => held.has(name + "Left") || held.has(name + "Right");
+            screen.dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", {
+              code, repeat, cancelable: true, ctrlKey: modifier("Control"), altKey: modifier("Alt"),
+              shiftKey: modifier("Shift"), metaKey: modifier("Meta"),
+            }));
+          });
         } else if (!on) {
           keyboard?.unlock();
         } else if (doc.fullscreenElement && keyboard) {
@@ -34,12 +48,16 @@ export function useShortcutCapture(screen: HTMLElement, label: string, enabled: 
         }
         if (on && !disposed) setError("");
       }).catch(e => {
-        if (on && !disposed) setError(t("session.shortcutFailed") + " · " + String(e));
+        if (on && !disposed && current === generation) {
+          requested = false;
+          setError(t("session.shortcutFailed") + " · " + String(e));
+        }
       });
     };
     const sync = () => set(doc.hasFocus() && doc.activeElement === screen);
     const release = () => set(false);
     const fullscreen = () => { release(); sync(); };
+    screen.addEventListener("pointerup", sync);
     screen.addEventListener("focus", sync);
     screen.addEventListener("blur", release);
     win.addEventListener("focus", sync);
@@ -49,6 +67,7 @@ export function useShortcutCapture(screen: HTMLElement, label: string, enabled: 
     return () => {
       disposed = true;
       release();
+      screen.removeEventListener("pointerup", sync);
       screen.removeEventListener("focus", sync);
       screen.removeEventListener("blur", release);
       win.removeEventListener("focus", sync);

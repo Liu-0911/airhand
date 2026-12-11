@@ -19,22 +19,34 @@ pub async fn set_shortcut_capture(
     app: AppHandle,
     label: String,
     enabled: bool,
+    keys: tauri::ipc::Channel<(&'static str, bool)>,
 ) -> Result<(), String> {
     let window = if label == crate::CONSOLE {
         app.get_webview_window(&label)
     } else {
         crate::popout::window(&app, &label)
     };
-    let Some(window) = window else { return Ok(()) };
+    let window = window.ok_or("Remote window is closed")?;
+    #[cfg(not(windows))]
+    let _ = keys;
     let (send, recv) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
-        let result = if enabled && window.is_focused().unwrap_or(false) {
+        let result = if enabled {
+            #[cfg(not(windows))]
+            if !window.is_focused().unwrap_or(false) {
+                let _ = send.send(Err("Remote window is not focused".into()));
+                return;
+            }
             ACTIVE.with_borrow_mut(|current| {
                 if current.as_ref().is_some_and(|(owner, _)| owner == &label) {
                     return Ok(());
                 }
                 current.take();
-                *current = Some((label, platform::Grab::new(&window)?));
+                #[cfg(windows)]
+                let grab = platform::Grab::new(&window, keys)?;
+                #[cfg(not(windows))]
+                let grab = platform::Grab::new(&window)?;
+                *current = Some((label, grab));
                 Ok(())
             })
         } else {
@@ -49,75 +61,123 @@ pub async fn set_shortcut_capture(
 
 #[cfg(windows)]
 mod platform {
+    use super::RefCell;
     use super::WebviewWindow;
-    use std::cell::Cell;
+    use crate::host::{
+        INJECTED,
+        keymap::{Key, dom_code},
+    };
+    use std::sync::mpsc::{self, Sender};
     use windows::Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
     };
-    thread_local! { static OWNER: Cell<HWND> = Cell::new(HWND::default()); }
 
-    pub struct Grab(HHOOK);
+    type Edge = (&'static str, bool);
+    thread_local! {
+        static TARGET: RefCell<Option<(HWND, Sender<Edge>)>> = const { RefCell::new(None) };
+    }
+
+    pub struct Grab(u32);
     impl Grab {
-        pub fn new(window: &WebviewWindow) -> Result<Self, String> {
-            let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-            let module = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?;
-            let hook = unsafe {
-                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(HINSTANCE(module.0)), 0)
+        pub fn new(
+            window: &WebviewWindow,
+            keys: tauri::ipc::Channel<Edge>,
+        ) -> Result<Self, String> {
+            let hwnd = HWND(window.hwnd().map_err(|e| e.to_string())?.0);
+            if unsafe { GetForegroundWindow() } != hwnd {
+                return Err("Remote window is not in the foreground".into());
             }
-            .map_err(|e| e.to_string())?;
-            OWNER.set(HWND(hwnd.0));
-            Ok(Self(hook))
+            let (tx, rx) = mpsc::channel();
+            // Keep IPC off the low-level hook's thread. One sender preserves down/up order.
+            std::thread::Builder::new()
+                .name("remote-shortcuts".into())
+                .spawn(move || {
+                    for edge in rx {
+                        if keys.send(edge).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            let owner = hwnd.0 as usize;
+            let (ready, started) = mpsc::sync_channel(1);
+            std::thread::Builder::new()
+                .name("shortcut-hook".into())
+                .spawn(move || {
+                    // A stalled window thread can cause Windows to silently remove its low-level hook.
+                    let mut msg = MSG::default();
+                    unsafe {
+                        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                    }
+                    let hook = unsafe {
+                        GetModuleHandleW(None).and_then(|module| {
+                            SetWindowsHookExW(
+                                WH_KEYBOARD_LL,
+                                Some(keyboard),
+                                Some(HINSTANCE(module.0)),
+                                0,
+                            )
+                        })
+                    };
+                    let hook = match hook {
+                        Ok(hook) => hook,
+                        Err(e) => {
+                            let _ = ready.send(Err(e.to_string()));
+                            return;
+                        }
+                    };
+                    TARGET.replace(Some((HWND(owner as _), tx)));
+                    let tid = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+                    if ready.send(Ok(tid)).is_ok() {
+                        while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+                            unsafe {
+                                DispatchMessageW(&msg);
+                            }
+                        }
+                    }
+                    TARGET.take();
+                    unsafe {
+                        let _ = UnhookWindowsHookEx(hook);
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(Self(started.recv().map_err(|e| e.to_string())??))
         }
     }
     impl Drop for Grab {
         fn drop(&mut self) {
-            OWNER.set(HWND::default());
             unsafe {
-                let _ = UnhookWindowsHookEx(self.0);
+                let _ = PostThreadMessageW(self.0, WM_QUIT, WPARAM(0), LPARAM(0));
             }
         }
     }
 
     unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT {
-        if code == HC_ACTION as i32 && unsafe { GetForegroundWindow() } == OWNER.get() {
-            let k = unsafe { &*(data.0 as *const KBDLLHOOKSTRUCT) };
-            // Forward the logo and Alt modifiers directly to the focused WebView.
-            // The shell never sees the modifiers, while ordinary keys take their normal path.
-            let vk = match k.vkCode {
-                0x5b | 0x5c => Some(k.vkCode),
-                0xa4 | 0xa5 => Some(0x12), // WM_KEY* carries VK_MENU; scan code distinguishes sides
-                _ => None,
-            };
-            if let Some(vk) = vk {
-                let mut gui = GUITHREADINFO {
-                    cbSize: size_of::<GUITHREADINFO>() as u32,
-                    ..Default::default()
+        if code == HC_ACTION as i32
+            && TARGET.with_borrow(|target| {
+                let Some((owner, send)) = target else {
+                    return false;
                 };
-                if unsafe { GetGUIThreadInfo(0, &mut gui) }.is_ok()
-                    && !gui.hwndFocus.is_invalid()
-                    && (gui.hwndFocus == OWNER.get()
-                        || unsafe { IsChild(OWNER.get(), gui.hwndFocus) }.as_bool())
-                {
-                    let up = matches!(msg.0 as u32, WM_KEYUP | WM_SYSKEYUP);
-                    let ext = k.flags.contains(LLKHF_EXTENDED) as u32;
-                    let bits =
-                        1 | ((k.scanCode & 255) << 16) | (ext << 24) | if up { 3 << 30 } else { 0 };
-                    if unsafe {
-                        PostMessageW(
-                            Some(gui.hwndFocus),
-                            if up { WM_KEYUP } else { WM_KEYDOWN },
-                            WPARAM(vk as usize),
-                            LPARAM(bits as isize),
-                        )
-                    }
-                    .is_ok()
-                    {
-                        return LRESULT(1);
-                    }
+                if unsafe { GetForegroundWindow() } != *owner {
+                    return false;
                 }
-            }
+                let k = unsafe { &*(data.0 as *const KBDLLHOOKSTRUCT) };
+                if k.dwExtraInfo == INJECTED {
+                    return false;
+                }
+                let key = match k.vkCode {
+                    0x13 => Key::Vk(0x13),          // Pause shares a scan code with NumLock.
+                    0xa1 => Key::Scan(0x36, false), // Right Shift with an IME.
+                    0x90 => Key::Scan(0x45, true),
+                    _ => Key::Scan(k.scanCode as u16, k.flags.contains(LLKHF_EXTENDED)),
+                };
+                let down = matches!(msg.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                dom_code(key).is_some_and(|name| send.send((name, down)).is_ok())
+            })
+        {
+            return LRESULT(1);
         }
         unsafe { CallNextHookEx(None, code, msg, data) }
     }

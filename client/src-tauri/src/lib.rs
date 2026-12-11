@@ -1158,7 +1158,8 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::Focused(false) | WindowEvent::Destroyed) {
+            if matches!(event, WindowEvent::Destroyed)
+                || (!cfg!(windows) && matches!(event, WindowEvent::Focused(false))) {
                 let label = window.label().to_owned();
                 let _ = window.run_on_main_thread(move || shortcut_capture::release(&label));
             }

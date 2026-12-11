@@ -504,6 +504,12 @@ export class RemoteInput {
       c.addEventListener(name, fn as EventListener, { ...opts, signal });
     const doc = this.doc;
     if (doc) {
+      doc.defaultView?.addEventListener("blur", () => {
+        if (this._interactive && (this.pressed.size || this.buttons)) {
+          this.cancelEscHold();
+          this.releaseAll();
+        }
+      }, { signal });
       doc.addEventListener("pointerlockchange", () => this.onLockChange(), { signal });
       doc.addEventListener("pointerlockerror", () => {
         this.lockPending = false;

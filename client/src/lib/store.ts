@@ -104,8 +104,11 @@ const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
 const SHORTCUTS_KEY = "airhand.systemShortcuts";
 function loadSystemShortcuts(): boolean {
-  try { return globalThis.localStorage?.getItem(SHORTCUTS_KEY) === "1"; }
-  catch { return false; }
+  try {
+    return globalThis.localStorage?.getItem(SHORTCUTS_KEY) !== "0";
+  } catch {
+    return true;
+  }
 }
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
 

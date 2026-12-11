@@ -118,8 +118,16 @@ async fn connection(tcp: TcpStream, gate: Arc<Gate>, app: AppHandle) {
     };
     let mut status = state.hub.subscribe();
     let mut links = config::watch_link();
+    let link = links.borrow_and_update().clone();
+    #[cfg(windows)]
+    let link = {
+        let mut cfg = (*link).clone();
+        cfg.controller_proxy = Some(crate::remote_proxy::resolve);
+        Arc::new(cfg)
+    };
+    let mut proxy_changes = crate::remote_proxy::CHANGES.subscribe();
     let setup = Setup {
-        link: links.borrow_and_update().clone(),
+        link,
         identity,
         info: serde_json::to_value(crate::app_info()).unwrap_or_default(),
         // 控制台自己显示和服务器的连接，托盘只显示被控端的
@@ -139,6 +147,7 @@ async fn connection(tcp: TcpStream, gate: Arc<Gate>, app: AppHandle) {
         // 关掉了控制台：控制端服务和它的会话马上停下
         _ = status.wait_for(|s| !s.console) => {}
         // 换了服务器设置：断开，控制台重新连上来时用新的
+        Ok(()) = proxy_changes.changed() => info!("controller proxy changed, reconnecting"),
         Ok(()) = links.changed() => info!("the relay server settings changed, reconnecting the console"),
     }
 }

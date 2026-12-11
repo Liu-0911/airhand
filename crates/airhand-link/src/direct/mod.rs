@@ -33,7 +33,7 @@ pub use crate::lanes::Via;
 pub use crate::paths::Paths;
 pub use host::{DirectHub, HostLink};
 pub use socket::Punch;
-pub(crate) use socket::bind;
+pub(crate) use socket::{bind, wrap};
 
 /// 问路由用的公网地址（[`route_ip`]：UDP 的 connect 不发包，哪个公网地址都行）
 const PUBLIC_V4: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53);

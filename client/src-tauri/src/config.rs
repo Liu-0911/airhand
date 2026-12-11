@@ -383,6 +383,7 @@ fn new_link(server: &str, fp: &str) -> Arc<LinkConfig> {
                 error!("config.toml: invalid server_fp ({e:#}), refusing to connect");
                 LinkConfig {
                     server: server.to_string(),
+                    controller_proxy: None,
                     trust: Trust::Pinned([0; 32]),
                     name,
                     os,

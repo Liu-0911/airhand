@@ -23,6 +23,8 @@ import {
   IconSettings,
   IconWarn,
 } from "./Icons";
+import { RemoteProxyPanel } from "./RemoteProxyPanel";
+import { OS } from "../lib/platform";
 import { Logo } from "./Logo";
 import { Popover } from "./Popover";
 
@@ -421,6 +423,7 @@ function ServerPanel({ onClose }: { onClose: () => void }) {
         )
       )}
 
+      {!editing && OS === "win" && api.remoteProxy && <RemoteProxyPanel />}
       {!editing && <p className="sp-hint">{t("server.hint")}</p>}
     </Popover>
   );

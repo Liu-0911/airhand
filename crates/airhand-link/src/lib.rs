@@ -48,6 +48,8 @@ pub mod merge;
 #[cfg(feature = "client")]
 pub mod net;
 #[cfg(feature = "client")]
+mod socks;
+#[cfg(feature = "client")]
 pub mod paths;
 #[cfg(feature = "client")]
 mod problem;

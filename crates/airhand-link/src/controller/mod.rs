@@ -372,6 +372,7 @@ pub struct ConnectOptions {
 
 #[derive(Clone)]
 struct Live {
+    proxied: bool,
     conn: Connection,
     /// 连服务器的 endpoint：直连也从它发起（同一个 socket，见 [`crate::direct`]）
     endpoint: Endpoint,
@@ -578,6 +579,7 @@ impl ControllerService {
         // 直连：等被控端发来候选地址
         let (offers_tx, offers) = mpsc::channel(4);
         let answer = tx.clone();
+        let allow_direct = !live.proxied;
         let direct = direct::controller::run(direct::controller::Session {
             endpoint: live.endpoint.clone(),
             session_id: grant.session_id,
@@ -612,7 +614,7 @@ impl ControllerService {
             paths: link.paths,
             direct: session::Direct {
                 offers: offers_tx,
-                task: Box::pin(direct),
+                task: Box::pin(async move { if allow_direct { direct.await; } }),
             },
             mic: (grant.session_id, mic_rx, link.mic),
             files: (files.clone(), files_task),
@@ -957,6 +959,7 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
     *inner.live.lock().unwrap() = Some(Live {
         conn: sig.conn.clone(),
         endpoint: sig.endpoint.clone(),
+        proxied: sig.proxied,
         router,
         tx,
         pending: pending.clone(),

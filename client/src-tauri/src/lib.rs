@@ -29,6 +29,7 @@ mod e2e;
 mod ephemeral;
 mod fullscreen;
 mod shortcut_capture;
+mod remote_proxy;
 pub mod host;
 #[cfg(target_os = "macos")]
 mod login_item;
@@ -947,6 +948,8 @@ pub fn run() {
             set_language,
             clipboard_text,
             shortcut_capture::set_shortcut_capture,
+            remote_proxy::get_remote_proxy,
+            remote_proxy::set_remote_proxy,
             set_fullscreen,
             window_fullscreen,
             warp_pointer,

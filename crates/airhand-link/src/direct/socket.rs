@@ -116,8 +116,12 @@ pub(crate) fn bind(peer: SocketAddr) -> io::Result<Bound> {
         };
         crate::udp::bind(any, false)
     })?;
+    wrap(runtime.wrap_udp_socket(socket)?, runtime)
+}
+
+pub(crate) fn wrap(inner: Arc<dyn AsyncUdpSocket>, runtime: Arc<dyn Runtime>) -> io::Result<Bound> {
     let socket = Arc::new(PunchSocket {
-        inner: runtime.wrap_udp_socket(socket)?,
+        inner,
         #[cfg(feature = "test-hooks")]
         only_to: Default::default(),
     });

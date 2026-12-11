@@ -6,7 +6,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Backend, PopoutFrames, SavedDevice, ServerConfig, ServerSettings, UpdateStatus, Updates, WindowFrame } from "../api";
+import type { Backend, RemoteProxyStatus, PopoutFrames, SavedDevice, ServerConfig, ServerSettings, UpdateStatus, Updates, WindowFrame } from "../api";
 import { ConsoleLink } from "../console";
 import type { Lang } from "../i18n";
 
@@ -67,6 +67,10 @@ class DesktopConsole extends ConsoleLink implements Backend {
   readonly popouts = popoutFrames;
   readonly updates = updates;
   readonly serverSettings = serverSettings;
+  readonly remoteProxy = {
+    get: () => invoke<RemoteProxyStatus>("get_remote_proxy"),
+    set: (choice: string) => invoke<RemoteProxyStatus>("set_remote_proxy", { choice }),
+  };
 
   constructor() {
     super(() => invoke<string>("console_url"));

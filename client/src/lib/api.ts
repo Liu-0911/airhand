@@ -161,6 +161,8 @@ export interface ServerConfig {
 }
 
 /** 桌面版：在控制台里改中转服务器的设置（网页版的服务器由部署时的环境变量决定，不能在页面里改） */
+export interface RemoteProxyStatus { choice: string; endpoint: string | null; error: string | null }
+
 export interface ServerSettings {
   get(): Promise<ServerConfig>;
   /**
@@ -590,6 +592,7 @@ export interface Backend {
   readonly updates?: Updates;
   /** 改中转服务器的设置（只有桌面版） */
   readonly serverSettings?: ServerSettings;
+  readonly remoteProxy?: { get(): Promise<RemoteProxyStatus>; set(choice: string): Promise<RemoteProxyStatus> };
 }
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */

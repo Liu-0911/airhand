@@ -48,6 +48,8 @@ use crate::problem::Problem;
 pub struct LinkConfig {
     /// 中转服务器地址 `host:port`（UDP）
     pub server: String,
+    /// Resolve the desktop controller proxy on each new signaling connection.
+    pub controller_proxy: Option<fn(&str) -> Result<Option<String>>>,
     /// 怎样校验服务器的证书（见模块说明）
     pub trust: Trust,
     /// 告诉服务器的本机名称（被控端的托盘里显示"谁在控制"），空字符串表示不知道
@@ -123,6 +125,7 @@ impl LinkConfig {
         };
         Ok(Self {
             server: server.into(),
+            controller_proxy: None,
             trust,
             name: name.into(),
             os: os.into(),
@@ -206,6 +209,7 @@ pub struct Signal {
     pub endpoint: Endpoint,
     /// 从这个 socket 发打洞包
     pub punch: Punch,
+    pub proxied: bool,
 }
 
 /// 数据报的发送缓冲（见 [`transport_config`]），直连也一样
@@ -308,13 +312,20 @@ type Attempt = (Endpoint, Punch, Connection, [u8; 32]);
 /// 连上服务器的一个地址（QUIC + TLS）
 async fn attempt(
     addr: SocketAddr,
+    proxy: Option<Arc<str>>,
     sni: Arc<str>,
     expected: Option<[u8; 32]>,
     mismatch: Arc<AtomicBool>,
 ) -> Result<Attempt> {
     let seen = Arc::new(Seen::default());
-    let (socket, punch, runtime) =
-        crate::direct::bind(addr).context("can't create a UDP socket")?;
+    let (socket, punch, runtime) = if let Some(proxy) = proxy {
+        let socket = crate::socks::Association::open(&proxy, addr).await
+            .with_context(|| format!("SOCKS5 UDP via {proxy}"))?;
+        let runtime = quinn::default_runtime().context("no QUIC runtime")?;
+        crate::direct::wrap(Arc::new(socket), runtime)?
+    } else {
+        crate::direct::bind(addr).context("can't create a UDP socket")?
+    };
     let mut endpoint =
         Endpoint::new_with_abstract_socket(EndpointConfig::default(), None, socket, runtime)
             .context("can't create a QUIC endpoint")?;
@@ -337,6 +348,7 @@ async fn attempt(
 async fn connect_any(
     server: &str,
     addrs: Vec<SocketAddr>,
+    proxy: Option<Arc<str>>,
     sni: String,
     expected: Option<[u8; 32]>,
     mismatch: Arc<AtomicBool>,
@@ -348,7 +360,7 @@ async fn connect_any(
     let mut tasks: Attempts = JoinSet::new();
     let mut last_err: Option<anyhow::Error> = None;
     let spawn = |tasks: &mut Attempts, addr: SocketAddr| {
-        tasks.spawn(attempt(addr, sni.clone(), expected, mismatch.clone()));
+        tasks.spawn(attempt(addr, proxy.clone(), sni.clone(), expected, mismatch.clone()));
     };
     if let Some(addr) = next.next() {
         spawn(&mut tasks, addr);
@@ -417,9 +429,13 @@ async fn handshake(
     mismatch: Arc<AtomicBool>,
 ) -> Result<Signal> {
     let (addrs, sni) = resolve(&cfg.server).await?;
+    let proxy = if role == Role::Controller {
+        cfg.controller_proxy.map(|resolve| resolve(&cfg.server)).transpose()?.flatten().map(Arc::<str>::from)
+    } else { None };
+    let proxied = proxy.is_some();
     let expected = cfg.expected();
     let (endpoint, punch, conn, fp) =
-        connect_any(&cfg.server, addrs, sni, expected, mismatch).await?;
+        connect_any(&cfg.server, addrs, proxy, sni, expected, mismatch).await?;
     let (mut send, mut recv) = conn.open_bi().await?;
     let hello = ClientHello::new(role, cfg.name.clone(), cfg.os.clone());
     let mut out = framing::encode(&hello);
@@ -458,6 +474,7 @@ async fn handshake(
         file_limit: resp.file_limit,
         endpoint,
         punch,
+        proxied,
     })
 }
 

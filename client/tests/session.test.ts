@@ -42,7 +42,7 @@ function fakePopout(w: number, h: number) {
 
 // Load the actual session class with browser/backend dependencies replaced by
 // small fakes. This tests delivery ordering without a WebView or network.
-function sessionHarness(connect?: (code: string, resume: any, opts: any) => Promise<any>) {
+function sessionHarness(connect?: (code: string, resume: any, opts: any) => Promise<any>, construct = false) {
   const source = fs.readFileSync(new URL("../src/lib/session.ts", import.meta.url), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
   const js = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "") + "\nglobalThis.RemoteSession = RemoteSession;";
@@ -83,7 +83,14 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
     window: { setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; } },
   };
   vm.runInNewContext(js, sandbox);
-  const session = Object.create(sandbox.RemoteSession.prototype);
+  if (construct) {
+    Object.assign(sandbox, {
+      AudioOutput: class {}, MicCapture: class {}, ViewScroll: class {},
+      document: { createElement: () => ({ appendChild() {}, addEventListener() {} }) },
+    });
+    sandbox.api.view = () => ({});
+  }
+  const session = construct ? new sandbox.RemoteSession("123456", {}) : Object.create(sandbox.RemoteSession.prototype);
   Object.assign(session, {
     attempt: new ConnectionAttempt(), disposed: false, sid: null, state: "connecting", settings: {}, visible: true,
     sentView: null, viewAt: -Infinity, viewport: null, displays: [], currentDisplay: 0,
@@ -761,11 +768,10 @@ test("防窥模式：对方说了状态才能开；打开时先显示正在打�
   const h = sessionHarness(async (_code, _resume, o) => {
     opts = o;
     return granted;
-  });
+  }, true);
   const s = h.session;
-  Object.assign(s, { privacyWanted: false, privacyState: null, privacyDetail: null });
   await s.start();
-  assert.equal(opts.privacy, false);
+  assert.equal(opts.privacy, true);
   const sent = () => h.calls.filter((c) => Array.isArray(c) && c[0] === "privacy");
 
   // 对方还没说（不是 Windows、版本旧）：不发
@@ -786,6 +792,11 @@ test("防窥模式：对方说了状态才能开；打开时先显示正在打�
   assert.equal(s.privacyState, null);
   assert.equal(sent().length, 1, "重连不另外发命令");
 
+  s.setPrivacy(false);
+  await s.start();
+  assert.equal(opts.privacy, false, "手动关闭后本标签页重连沿用关闭");
+
+  s.setPrivacy(true);
   // 对方没能打开（已经恢复原样）：关掉，下次重连不再要
   h.event({ type: "privacy", state: "failed", detail: "the virtual display didn't show up" });
   assert.equal(s.privacyWanted, false);

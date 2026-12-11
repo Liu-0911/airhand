@@ -342,6 +342,8 @@ Send this computer's microphone to the remote computer: programs there (meetings
 
 ### Privacy mode
 
+The personal console requests privacy mode when opening a new remote desktop. The shield in the toolbar shows the host’s reported state. Turning privacy off in a tab also turns it off for that tab’s automatic reconnects. A new tab requests it again.
+
 Keeps the people at the remote computer from seeing what you do: all of its monitors go blank and its keyboard and mouse stop working, so only you can see and control it. Toolbar shield button → **Privacy mode**; on a phone (Android, iPhone / iPad) it's the round button on the edge of the picture → **Privacy mode**, with the current state under the switch.
 
 - Windows hosts have to be installed for all users with the [virtual display](#virtual-display) driver; Mac hosts have to allow Airhand Accessibility (which controlling their keyboard and mouse needs anyway). Otherwise the switch is greyed out and the menu says why. There's no such button for Linux and phones
